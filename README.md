@@ -87,3 +87,4 @@ This add-on does one thing: install GitHub Copilot CLI into your DDEV container 
 ## Credits
 
 **Contributed and maintained by [@e0ipso](https://github.com/e0ipso)**
+
