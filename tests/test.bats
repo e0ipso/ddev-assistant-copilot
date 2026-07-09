@@ -94,6 +94,18 @@ health_checks() {
   assert_success
   run ddev exec "test -d ~/.cred-seed/copilot"
   assert_success
+  run grep -F "DDEV_ASSISTANT_COPILOT_GH_HOSTNAME=github.com" .ddev/config.assistant-copilot.yaml
+  assert_success
+  run grep -F "# - DDEV_ASSISTANT_COPILOT_GH_USER=your-github-username" .ddev/config.assistant-copilot.yaml
+  assert_success
+  run ddev exec "grep -F 'gh auth token' /etc/bash.env ~/.bashrc"
+  assert_success
+  run ddev exec "grep -F -- '--hostname' /etc/bash.env ~/.bashrc"
+  assert_success
+  run ddev exec "grep -F -- '--user' /etc/bash.env ~/.bashrc"
+  assert_success
+  run ddev exec "! grep -F 'test-token' /etc/bash.env ~/.bashrc"
+  assert_success
 
   # Verify writable runtime mirrors exist and are owned by the web user (not root)
   run ddev exec "test -d ~/.config/gh && test -w ~/.config/gh"

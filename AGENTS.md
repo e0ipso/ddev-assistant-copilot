@@ -10,7 +10,7 @@
 ## Architecture
 
 - `install.yaml` — DDEV add-on manifest; declares project files and version constraints
-- `config.assistant-copilot.yaml` — DDEV hooks: **pre-start** (`exec-host`) ensures the host user's `~/.config/gh/` and `~/.copilot/` directories exist; **post-start** (`exec`) deletes stale in-container config content, copies the read-only seeds into writable runtime `~/.config/gh/` and `~/.copilot/`, fixes ownership, locks down credential permissions, installs `@github/copilot` via npm on every start, and wires `PATH` plus `COPILOT_GITHUB_TOKEN` (from `gh auth token`) into shell startup files and `/etc/bash.env`
+- `config.assistant-copilot.yaml` — DDEV config and hooks: defaults `DDEV_ASSISTANT_COPILOT_GH_HOSTNAME=github.com`, includes a commented `DDEV_ASSISTANT_COPILOT_GH_USER` selector for multi-account projects, mirrors host config seeds into writable runtime paths, installs `@github/copilot`, and wires shell startup files for PATH and dynamic `COPILOT_GITHUB_TOKEN` loading
 - `docker-compose.assistant-copilot.yaml` — Bind-mounts the host user's `~/.config/gh/` and `~/.copilot/` directories read-only under `~/.cred-seed/gh/` and `~/.cred-seed/copilot/`; the container never live-mounts individual config files into the runtime directories
 - `web-build/Dockerfile.assistant-copilot` — Installs GitHub CLI (`gh`) from the official apt repository so it is on `$PATH` for every shell type; sets `BASH_ENV=/etc/bash.env` so non-interactive `ddev exec` shells receive PATH and token exports from the post-start hook
 - `.devcontainer/` — Local development container (Node.js 24, bats, shellcheck, GitHub CLI, Copilot CLI)
