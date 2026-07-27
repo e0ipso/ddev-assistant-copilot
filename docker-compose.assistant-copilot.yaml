@@ -7,3 +7,7 @@ services:
     volumes:
       - "${HOME}/.config/gh:/home/${DDEV_USER}/.cred-seed/gh:ro"
       - "${HOME}/.copilot:/home/${DDEV_USER}/.cred-seed/copilot:ro"
+      # Token resolved on the host, where the OS keychain lives. Kept outside the
+      # project directory so it can never be committed, and outside
+      # web_environment so it never reaches `docker inspect` or a phpinfo() dump.
+      - "${HOME}/.ddev-assistant-copilot:/home/${DDEV_USER}/.cred-seed/auth:ro"
