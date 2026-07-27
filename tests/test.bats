@@ -42,7 +42,7 @@ setup() {
   assert_success
 }
 
-prepare_host_copilot_config() {
+backup_host_config() {
   mkdir -p "${HOME}/.config/gh" "${HOME}/.copilot"
 
   if [ -e "${TEST_HOST_GH_HOSTS}" ]; then
@@ -54,6 +54,45 @@ prepare_host_copilot_config() {
     cp "${TEST_HOST_COPILOT_CONFIG}" "${TEST_BACKUP_COPILOT_CONFIG}"
   fi
 
+  echo '{"test":true}' >"${TEST_HOST_COPILOT_CONFIG}"
+}
+
+# Put a stub `gh` ahead of the real one on the host PATH. DDEV `exec-host` hooks
+# inherit the environment of the `ddev` process, so the pre-start hook picks this
+# up. Without it, results depend on whether the CI runner happens to have an
+# authenticated `gh`.
+stub_host_gh() {
+  local behavior="$1"
+  export TEST_STUB_BIN="${TESTDIR}/stub-bin"
+  mkdir -p "${TEST_STUB_BIN}"
+  if [ "${behavior}" = "keyring" ]; then
+    cat >"${TEST_STUB_BIN}/gh" <<'EOF'
+#!/usr/bin/env bash
+# Stands in for a host whose token lives in the OS keychain: the token is
+# retrievable here on the host, but is absent from hosts.yml on disk.
+if [ "${1:-}" = "auth" ] && [ "${2:-}" = "token" ]; then
+  echo "gho_keyringstub"
+  exit 0
+fi
+exit 1
+EOF
+  else
+    cat >"${TEST_STUB_BIN}/gh" <<'EOF'
+#!/usr/bin/env bash
+# Stands in for a host with no usable gh auth, forcing the in-container fallback.
+exit 1
+EOF
+  fi
+  chmod +x "${TEST_STUB_BIN}/gh"
+  export PATH="${TEST_STUB_BIN}:${PATH}"
+}
+
+# Host state on a machine WITHOUT a keychain: gh took the plaintext fallback, so
+# the token is present in hosts.yml and the in-container `gh auth token` works.
+prepare_host_copilot_config() {
+  backup_host_config
+  stub_host_gh none
+
   cat >"${TEST_HOST_GH_HOSTS}" <<'EOF'
 # test-hosts
 github.com:
@@ -61,7 +100,23 @@ github.com:
     user: test-user
     oauth_token: test-token
 EOF
-  echo '{"test":true}' >"${TEST_HOST_COPILOT_CONFIG}"
+}
+
+# Host state on macOS / a Linux desktop / Windows: gh stored the token in the OS
+# keychain, so hosts.yml records the account but carries NO oauth_token. This is
+# the case that an in-container `gh auth token` can never resolve.
+prepare_keyring_host_config() {
+  backup_host_config
+  stub_host_gh keyring
+
+  cat >"${TEST_HOST_GH_HOSTS}" <<'EOF'
+# test-hosts
+github.com:
+    users:
+        test-user:
+    git_protocol: https
+    user: test-user
+EOF
 }
 
 check_copilot_cli() {
@@ -93,6 +148,9 @@ health_checks() {
   run ddev exec "test -d ~/.cred-seed/gh"
   assert_success
   run ddev exec "test -d ~/.cred-seed/copilot"
+  assert_success
+  # Host-resolved token seed mount, the only path that works on keychain hosts.
+  run ddev exec "test -d ~/.cred-seed/auth"
   assert_success
   run grep -F "DDEV_ASSISTANT_COPILOT_GH_HOSTNAME=github.com" .ddev/config.assistant-copilot.yaml
   assert_success
@@ -170,6 +228,7 @@ seed_mirror_checks() {
 teardown() {
   set -eu -o pipefail
   ddev delete -Oy "${PROJNAME}" >/dev/null 2>&1
+  rm -rf "${HOME}/.ddev-assistant-copilot/${PROJNAME}"
   if [ -n "${TEST_BACKUP_GH_HOSTS}" ]; then
     cp "${TEST_BACKUP_GH_HOSTS}" "${TEST_HOST_GH_HOSTS}"
     rm -f "${TEST_BACKUP_GH_HOSTS}"
@@ -201,6 +260,77 @@ teardown() {
   assert_success
   health_checks
   seed_mirror_checks
+}
+
+# Regression test for the OS-dependent auth failure: on hosts with a working
+# keychain, gh keeps no token in hosts.yml, so mirroring the host config into the
+# container forwards nothing and an in-container `gh auth token` fails. The token
+# must instead be resolved on the host and handed over on the seed mount.
+@test "forwards authentication when the host stores its token in the OS keychain" {
+  set -eu -o pipefail
+  prepare_keyring_host_config
+  run ddev add-on get "${DIR}"
+  assert_success
+  run ddev restart -y
+  assert_success
+
+  # Precondition: the mirrored config genuinely carries no token, mirroring the
+  # real state of a macOS or Linux-desktop host.
+  run ddev exec "grep -c oauth_token ~/.config/gh/hosts.yml || true"
+  assert_output "0"
+
+  # The host resolved the token and staged it on the read-only seed mount.
+  run ddev exec "test -r ~/.cred-seed/auth/${PROJNAME}/token"
+  assert_success
+
+  # Both the Copilot CLI and the in-container gh end up authenticated.
+  run ddev exec 'printf %s "${COPILOT_GITHUB_TOKEN:-}"'
+  assert_success
+  assert_output "gho_keyringstub"
+
+  run ddev exec 'printf %s "${GH_TOKEN:-}"'
+  assert_success
+  assert_output "gho_keyringstub"
+
+  # The literal token must never be baked into shell startup files.
+  run ddev exec "! grep -q 'gho_keyringstub' /etc/bash.env ~/.bashrc"
+  assert_success
+
+  # The token must not leak into the container environment definition.
+  run grep -rF "gho_keyringstub" .ddev/config.assistant-copilot.yaml
+  assert_failure
+}
+
+@test "ddev copilot host command is installed and resolves a token per invocation" {
+  set -eu -o pipefail
+  prepare_keyring_host_config
+  run ddev add-on get "${DIR}"
+  assert_success
+  run ddev restart -y
+  assert_success
+
+  assert_file_exist .ddev/commands/host/copilot
+  assert_file_exist .ddev/assistant-copilot/host-gh-token.sh
+
+  run bash .ddev/assistant-copilot/host-gh-token.sh --print
+  assert_success
+  assert_output "gho_keyringstub"
+
+  # A normal start leaves a token staged, readable only by the owner.
+  run bash .ddev/assistant-copilot/host-gh-token.sh --seed
+  assert_success
+  assert_file_exist "${HOME}/.ddev-assistant-copilot/${PROJNAME}/token"
+  run stat -c '%a' "${HOME}/.ddev-assistant-copilot/${PROJNAME}/token"
+  assert_output "600"
+
+  # Ephemeral mode must leave nothing at rest, including a token staged earlier.
+  DDEV_ASSISTANT_COPILOT_EPHEMERAL_TOKEN=true run bash .ddev/assistant-copilot/host-gh-token.sh --seed
+  assert_success
+  assert_file_not_exist "${HOME}/.ddev-assistant-copilot/${PROJNAME}/token"
+
+  # An unauthenticated host must never break `ddev start`.
+  PATH="/usr/bin:/bin" run bash .ddev/assistant-copilot/host-gh-token.sh --seed
+  assert_success
 }
 
 # bats test_tags=release

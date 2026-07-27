@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#ddev-generated
+## Description: Run GitHub Copilot CLI in the web container with a freshly resolved host token
+## Usage: copilot [flags] [args]
+## Example: "ddev copilot --help"
+
+# The host has keychain access; the container does not. Resolve the token here on
+# every invocation so it is always current, hand it over on the read-only bind
+# mount, and — in ephemeral mode — remove it again when the session ends.
+
+set -eu
+
+APPROOT="${DDEV_APPROOT:-$PWD}"
+HELPER="${APPROOT}/.ddev/assistant-copilot/host-gh-token.sh"
+
+if [ ! -f "${HELPER}" ]; then
+  echo "ddev-assistant-copilot: missing ${HELPER}; re-run 'ddev add-on get e0ipso/ddev-assistant-copilot'." >&2
+  exit 1
+fi
+
+helper() {
+  DDEV_APPROOT="${APPROOT}" bash "${HELPER}" "$@"
+}
+
+# Resolve once: a second `gh auth token` could trigger a second keychain prompt.
+helper --write
+if [ ! -s "$(helper --path)" ]; then
+  echo "ddev-assistant-copilot: continuing without a host token; Copilot CLI may prompt you to log in." >&2
+fi
+
+cleanup() {
+  status=$?
+  trap - EXIT
+  if helper --is-ephemeral; then
+    helper --clear
+  fi
+  exit "${status}"
+}
+trap cleanup EXIT INT TERM
+
+# Go through bash so BASH_ENV=/etc/bash.env is sourced and the token exports are
+# applied, then replace the shell with copilot so signals reach it directly.
+ddev exec bash -c 'exec copilot "$@"' ddev-copilot "$@"
