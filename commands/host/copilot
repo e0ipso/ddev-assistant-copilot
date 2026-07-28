@@ -40,4 +40,15 @@ trap cleanup EXIT INT TERM
 
 # Go through bash so BASH_ENV=/etc/bash.env is sourced and the token exports are
 # applied, then replace the shell with copilot so signals reach it directly.
-ddev exec bash -c 'exec copilot "$@"' ddev-copilot "$@"
+#
+# `--raw --` is mandatory. Without it `ddev exec` joins its arguments into one
+# string and re-parses that string with a second shell inside the container, so
+# `"$@"` is expanded by the wrong shell (which has no positional parameters):
+# every user argument is dropped and copilot is invoked as `copilot ""`.
+# `--raw` hands the argument vector to the container untouched, and `--` stops
+# ddev from claiming user flags such as `-p` (ddev's own `--project`).
+#
+# `${@+"$@"}` rather than `"$@"`: bash only stopped applying `set -u` to `$@` in
+# 4.1, and macOS still ships 3.2 as /bin/bash, where a bare `ddev copilot` would
+# abort with `$@: unbound variable`. The two forms are otherwise identical.
+ddev exec --raw -- bash -c 'exec copilot "$@"' ddev-copilot ${@+"$@"}

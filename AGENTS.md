@@ -65,8 +65,13 @@ Tests spin up a temporary DDEV project (`test-ddev-assistant-copilot`), install 
 6. Container-only config files are deleted on restart because the host seed is authoritative
 7. Copilot CLI remains on `$PATH` after consecutive restarts
 8. **Keychain-host regression**: a host `hosts.yml` with no `oauth_token` (what macOS and Linux desktops actually have on disk) still yields a working `COPILOT_GITHUB_TOKEN` and `GH_TOKEN` in the container, without the literal token reaching shell startup files
+9. **Argument-passing regression**: `ddev copilot` is actually invoked and the argument vector copilot receives is asserted — no arguments, a flag, an argument containing spaces, and a prompt containing `$`, `*`, and backticks
 
 Tests stub `gh` on the host `PATH` so results do not depend on whether the runner has an authenticated `gh`. `exec-host` hooks inherit the `ddev` process environment, which is what makes the stub effective.
+
+**Every user-facing command must be executed by a test, not merely asserted to exist.** `ddev copilot` shipped broken while the suite passed, because the suite only checked that `.ddev/commands/host/copilot` was installed. Argument fidelity is asserted against a stand-in `copilot` installed into `~/.local/bin` (first on `PATH`), which keeps the check independent of GitHub authentication, npm, and the network.
+
+`ddev exec` re-parses its arguments with a second in-container shell unless `--raw --` is used. Any command wrapper that forwards user arguments must use `ddev exec --raw --`, and must be covered by the argument-fidelity test.
 
 The `install from release` test (tagged `@release`) installs from GitHub releases; skip it locally with `--filter-tags '!release'`.
 

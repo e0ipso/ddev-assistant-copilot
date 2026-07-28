@@ -119,6 +119,31 @@ github.com:
 EOF
 }
 
+# Replace the container's `copilot` with a stand-in that reports the argument
+# vector it received. The failure this guards against lives entirely in the
+# `ddev exec` argument chain, so the stand-in keeps the check hermetic: it needs
+# no GitHub authentication, no npm install, and no network.
+install_copilot_argv_stub() {
+  cat >"${TESTDIR}/copilot-argv-stub.sh" <<'EOF'
+#!/usr/bin/env bash
+# Report the argument vector verbatim, one argument per line.
+printf 'ARGC=%s\n' "$#"
+for arg in "$@"; do
+  printf 'ARG[%s]\n' "${arg}"
+  [ "${arg}" = "--stub-fail" ] && exit 3
+done
+exit 0
+EOF
+  # ~/.local/bin is first on PATH, so this shadows the npm-installed binary.
+  # Remove before installing: the npm entry is a symlink and `install` would
+  # otherwise write through it into the real package.
+  run ddev exec 'set -eu; mkdir -p ~/.local/bin; rm -f ~/.local/bin/copilot; install -m 755 /var/www/html/copilot-argv-stub.sh ~/.local/bin/copilot'
+  assert_success
+  run ddev exec 'command -v copilot'
+  assert_success
+  assert_output --partial "/.local/bin/copilot"
+}
+
 check_copilot_cli() {
   run ddev exec "command -v copilot"
   if [ "${status}" -ne 0 ]; then
@@ -331,6 +356,72 @@ teardown() {
   # An unauthenticated host must never break `ddev start`.
   PATH="/usr/bin:/bin" run bash .ddev/assistant-copilot/host-gh-token.sh --seed
   assert_success
+}
+
+# Regression test for `ddev copilot` invoking `copilot ""`. Without `--raw`,
+# `ddev exec` joins its arguments into a single string and re-parses it with a
+# second in-container shell, so the `"$@"` meant for the innermost shell is
+# expanded by the outer one, which has no positional parameters: every user
+# argument is dropped and copilot receives one empty argument.
+# Asserting file existence is not enough; the command has to actually run.
+@test "ddev copilot passes arguments to the container copilot verbatim" {
+  set -eu -o pipefail
+  prepare_keyring_host_config
+  run ddev add-on get "${DIR}"
+  assert_success
+  run ddev restart -y
+  assert_success
+  install_copilot_argv_stub
+
+  # Output is matched with --partial throughout: an allocated tty would append
+  # carriage returns, and the host script may add advisory lines on stderr.
+
+  # The shipped regression: no arguments must stay no arguments.
+  run ddev copilot
+  assert_success
+  assert_output --partial "ARGC=0"
+
+  run ddev copilot --help
+  assert_success
+  assert_output --partial "ARGC=1"
+  assert_output --partial "ARG[--help]"
+
+  # An argument containing spaces must stay one argument.
+  run ddev copilot -p 'two words' --allow-all-tools
+  assert_success
+  assert_output --partial "ARGC=3"
+  assert_output --partial "ARG[-p]"
+  assert_output --partial "ARG[two words]"
+  assert_output --partial "ARG[--allow-all-tools]"
+
+  # No shell in the chain may expand, glob, or substitute inside a prompt.
+  run ddev copilot -p 'literal $HOME and * and `date`'
+  assert_success
+  assert_output --partial "ARGC=2"
+  assert_output --partial 'ARG[literal $HOME and * and `date`]'
+
+  # `-p` is also ddev's own `--project` shorthand; it must reach copilot, and a
+  # non-zero copilot exit must surface as a non-zero `ddev copilot` exit.
+  run ddev copilot --stub-fail
+  assert_failure
+  assert_output --partial "ARG[--stub-fail]"
+}
+
+# Complements the stub-based test above by running the argument chain against
+# the real binary, which is what the user actually invokes.
+@test "ddev copilot reaches the real Copilot CLI" {
+  set -eu -o pipefail
+  prepare_keyring_host_config
+  run ddev add-on get "${DIR}"
+  assert_success
+  run ddev restart -y
+  assert_success
+  check_copilot_cli
+
+  run ddev copilot --help
+  assert_success
+  assert_output --partial "Usage: copilot"
+  assert_output --partial "--prompt"
 }
 
 # bats test_tags=release
