@@ -66,6 +66,7 @@ Tests spin up a temporary DDEV project (`test-ddev-assistant-copilot`), install 
 7. Copilot CLI remains on `$PATH` after consecutive restarts
 8. **Keychain-host regression**: a host `hosts.yml` with no `oauth_token` (what macOS and Linux desktops actually have on disk) still yields a working `COPILOT_GITHUB_TOKEN` and `GH_TOKEN` in the container, without the literal token reaching shell startup files
 9. **Argument-passing regression**: `ddev copilot` is actually invoked and the argument vector copilot receives is asserted — no arguments, a flag, an argument containing spaces, and a prompt containing `$`, `*`, and backticks
+10. `ddev drush` (an example of a non-interactive `ddev exec` command typically callable from the host) still works once this add-on has wired its own exports into shell startup files
 
 Tests stub `gh` on the host `PATH` so results do not depend on whether the runner has an authenticated `gh`. `exec-host` hooks inherit the `ddev` process environment, which is what makes the stub effective.
 
