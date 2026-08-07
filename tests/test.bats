@@ -144,6 +144,18 @@ EOF
   assert_output --partial "/.local/bin/copilot"
 }
 
+# Stand-in for drush, placed at the Composer-standard vendor/bin/drush so the
+# check does not depend on a real Drupal codebase, a drush install, or the
+# network.
+install_drush_stub() {
+  mkdir -p "${TESTDIR}/vendor/bin"
+  cat >"${TESTDIR}/vendor/bin/drush" <<'EOF'
+#!/usr/bin/env bash
+echo "drush-stub-9.9.9"
+EOF
+  chmod +x "${TESTDIR}/vendor/bin/drush"
+}
+
 check_copilot_cli() {
   run ddev exec "command -v copilot"
   if [ "${status}" -ne 0 ]; then
@@ -422,6 +434,22 @@ teardown() {
   assert_success
   assert_output --partial "Usage: copilot"
   assert_output --partial "--prompt"
+}
+
+# Regression test: `ddev drush` must still work from the host after this add-on
+# has wired its PATH/token exports into shell startup files.
+@test "ddev drush works from the host" {
+  set -eu -o pipefail
+  prepare_host_copilot_config
+  run ddev add-on get "${DIR}"
+  assert_success
+  run ddev restart -y
+  assert_success
+  install_drush_stub
+
+  run ddev drush --version
+  assert_success
+  assert_output --partial "drush-stub-9.9.9"
 }
 
 # bats test_tags=release
