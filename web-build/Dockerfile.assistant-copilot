@@ -16,6 +16,9 @@ RUN (type -p wget >/dev/null || (apt-get update && apt-get install -y --no-insta
     && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
 
-# Non-interactive shells (`ddev exec`) read BASH_ENV; the post-start hook appends PATH and token there.
-ENV BASH_ENV=/etc/bash.env
-RUN touch /etc/bash.env
+# Non-interactive shells (`ddev exec`) source DDEV's own BASH_ENV target
+# (/etc/bash.nointeractive.bashrc), which loops over /etc/bashrc/*.bashrc. The
+# post-start hook drops its PATH/token exports into that directory instead of
+# overriding BASH_ENV, so DDEV's own setup there (e.g. prepending vendor/bin to
+# PATH in /etc/bashrc/00-path-setup.bashrc) still runs for every exec shell.
+RUN mkdir -p /etc/bashrc && touch /etc/bashrc/99-assistant-copilot.bashrc

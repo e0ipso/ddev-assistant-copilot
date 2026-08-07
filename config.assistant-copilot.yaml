@@ -129,8 +129,11 @@ hooks:
         update_shell_file "${HOME}/.bashrc"
         update_shell_file "${HOME}/.profile"
 
-        sudo touch /etc/bash.env
-        if sudo grep -q "${marker} begin" /etc/bash.env 2>/dev/null; then
-          sudo sed -i "/${marker} begin/,/${marker} end/d" /etc/bash.env
-        fi
-        write_exports | sudo tee -a /etc/bash.env >/dev/null
+        # Non-interactive shells (`ddev exec`, including the `ddev drush` global
+        # command) source DDEV's own BASH_ENV target, /etc/bash.nointeractive.bashrc,
+        # which loops over /etc/bashrc/*.bashrc. Writing here (rather than
+        # overriding BASH_ENV to a standalone file) keeps DDEV's own setup in that
+        # directory intact, notably 00-path-setup.bashrc prepending vendor/bin to
+        # PATH — without which `command -v drush` fails for non-interactive shells.
+        sudo mkdir -p /etc/bashrc
+        write_exports | sudo tee /etc/bashrc/99-assistant-copilot.bashrc >/dev/null
